@@ -26,7 +26,11 @@ except ImportError as e:
 
 from cleanup import clean_text
 
-MODEL_NAME = os.environ.get("FLOWDICTATE_MODEL", "base.en")
+MODEL_NAME = os.environ.get("FLOWDICTATE_MODEL", "small")
+HOTWORDS = os.environ.get(
+    "FLOWDICTATE_HOTWORDS",
+    "FlowDictate, GitHub, SkillSentry, Roblox, WhatsApp, Bengaluru",
+)
 SAMPLE_RATE = 16000
 DOUBLE_TAP_WINDOW = 0.35  # seconds
 
@@ -48,7 +52,10 @@ def transcribe_audio(samples):
     if samples is None or len(samples) == 0:
         return ""
     model = get_model()
-    segments, _info = model.transcribe(samples, beam_size=5, vad_filter=True)
+    kwargs = dict(beam_size=3, vad_filter=False, condition_on_previous_text=False)
+    if HOTWORDS:
+        kwargs["initial_prompt"] = HOTWORDS
+    segments, _info = model.transcribe(samples, **kwargs)
     raw = " ".join(seg.text for seg in segments)
     return clean_text(raw)
 
@@ -57,11 +64,16 @@ class Recorder:
     def __init__(self):
         self.stream = None
         self.frames = []
+        self.levels = []  # rolling mic levels for the waveform UI
 
     def _cb(self, indata, frames, t, status):
         if status:
             print("mic:", status)
         self.frames.append(indata.copy())
+        level = float(np.sqrt(np.mean(indata ** 2))) if indata.size else 0.0
+        self.levels.append(min(1.0, level * 5.0))
+        if len(self.levels) > 24:
+            del self.levels[:-24]
 
     def start(self):
         self.frames = []
@@ -83,42 +95,86 @@ class Recorder:
 
 
 class Overlay:
-    """Tiny always-on-top status pill (tkinter)."""
+    """Bottom-center glass pill with a live mic waveform (tkinter canvas).
+    Auto-hides when idle; fades in on recording, bars jump with your voice."""
 
     def __init__(self):
         import tkinter as tk
         self.root = tk.Tk()
         self.root.title("FlowDictate")
         self.root.attributes("-topmost", True)
-        self.root.attributes("-alpha", 0.92)
-        w, h = 280, 58
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{w}x{h}+{sw - w - 16}+{sh - h - 48}")
         self.root.resizable(False, False)
         try:
             self.root.overrideredirect(True)
             self.root.wm_attributes("-toolwindow", True)
         except Exception:
             pass
-        bg = "#101827"
+        bg = "#0b1220"
         self.root.configure(bg=bg)
-        self.dot = tk.Label(self.root, text="●", fg="#7dd3fc", bg=bg, font=("Segoe UI", 16))
-        self.dot.pack(side="left", padx=(12, 4))
-        self.label = tk.Label(
-            self.root, text="Hold Ctrl and speak", fg="#e2e8f0", bg=bg,
-            font=("Segoe UI", 11), anchor="w",
-        )
-        self.label.pack(side="left", fill="both", expand=True)
+        w, h = 340, 92
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - 36}")
+        self._cw, self._ch = 316, 40
+        self.canvas = tk.Canvas(self.root, width=self._cw, height=self._ch, bg=bg, highlightthickness=0)
+        self.canvas.pack(pady=(10, 0))
+        self.label = tk.Label(self.root, text="", fg="#e2e8f0", bg=bg, font=("Segoe UI", 11, "bold"))
+        self.label.pack(pady=(2, 6))
+        self._bars = []
+        self._heights = [3.0] * 24
+        for i in range(24):
+            t = i / 23
+            r = int(56 + (167 - 56) * t)
+            g = int(189 + (139 - 189) * t)
+            b = int(248 + (250 - 248) * t)
+            x = 6 + i * 13
+            bar = self.canvas.create_rectangle(x, self._ch // 2 - 2, x + 6, self._ch // 2 + 2,
+                                               fill=f"#{r:02x}{g:02x}{b:02x}", outline="")
+            self._bars.append(bar)
+        self.level_source = lambda: []
         self._queue = []
-        self.root.after(80, self._poll)
+        self._alpha = 0.0
+        self._alpha_target = 0.0
+        self._visible = False
+        self.root.withdraw()
+        self.root.after(50, self._poll)
+
+    def show(self):
+        if not self._visible:
+            self._visible = True
+            self.root.deiconify()
+            self.root.lift()
+        self._alpha_target = 0.96
+
+    def hide(self):
+        self._alpha_target = 0.0
 
     def _poll(self):
         while self._queue:
             text, color = self._queue.pop(0)
-            self.label.config(text=text)
-            self.dot.config(fg=color)
-        self.root.after(80, self._poll)
+            self.label.config(text=text, fg=color)
+            self.show()
+        if self._alpha != self._alpha_target:
+            step = 0.12 if self._alpha_target > self._alpha else -0.12
+            self._alpha = min(0.96, max(0.0, self._alpha + step))
+            try:
+                self.root.attributes("-alpha", self._alpha)
+            except Exception:
+                pass
+            if self._alpha <= 0.0 and self._visible:
+                self._visible = False
+                self.root.withdraw()
+        if self._visible:
+            levels = list(self.level_source())
+            for i, bar in enumerate(self._bars):
+                lvl = levels[-24 + i] if len(levels) >= 24 else (levels[i] if i < len(levels) else 0.0)
+                target = 3.0 + min(1.0, lvl) * (self._ch - 8)
+                cur = self._heights[i]
+                self._heights[i] = cur + (target - cur) * 0.45
+                hh = self._heights[i] / 2
+                x0 = 6 + i * 13
+                self.canvas.coords(bar, x0, self._ch / 2 - hh, x0 + 6, self._ch / 2 + hh)
+        self.root.after(50, self._poll)
 
     def set_status(self, text, color="#7dd3fc"):
         self._queue.append((text, color))
@@ -131,6 +187,8 @@ class DictationApp:
     def __init__(self):
         self.recorder = Recorder()
         self.overlay = Overlay()
+        self.overlay.level_source = lambda: list(self.recorder.levels)
+        threading.Thread(target=get_model, daemon=True).start()  # preload: first dictation is instant
         self.ctrl_down = False
         self.chord_used = False
         self.recording = False
@@ -164,7 +222,8 @@ class DictationApp:
         self.recorder.stop()
         self.recording = False
         self.toggle_mode = False
-        self.overlay.set_status("Cancelled — Hold Ctrl and speak", "#94a3b8")
+        self.overlay.set_status("Cancelled", "#94a3b8")
+        self.overlay.root.after(900, self.overlay.hide)
 
     def _transcribe_and_paste(self, samples):
         try:
@@ -178,7 +237,7 @@ class DictationApp:
             return
         self._paste(text)
         self.overlay.set_status("✓ Written", "#34d399")
-        self.overlay.root.after(1200, lambda: self.overlay.set_status("Hold Ctrl and speak", "#7dd3fc"))
+        self.overlay.root.after(1100, self.overlay.hide)
 
     def _paste(self, text):
         prev = ""
@@ -191,7 +250,7 @@ class DictationApp:
         with self._paste_ctl.pressed(keyboard.Key.ctrl):
             self._paste_ctl.press("v")
             self._paste_ctl.release("v")
-        time.sleep(0.2)
+        time.sleep(0.08)
         if prev and prev != text and len(prev) < 100000:
             try:
                 pyperclip.copy(prev)

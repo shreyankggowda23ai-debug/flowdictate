@@ -13,9 +13,11 @@ pip install -r requirements.txt
 python flowdictate.py
 ```
 
-First transcription downloads the `base.en` speech model (~140 MB) once;
-after that it's offline forever. Better accuracy (slower): set
-`FLOWDICTATE_MODEL=small.en` (or `medium.en`) before launching.
+The multilingual `small` speech model (~460 MB) downloads once in the
+background at launch (preloaded, so your first dictation is already fast);
+after that it's offline forever. Trade-off knobs: `FLOWDICTATE_MODEL=base.en`
+for faster/rougher, `medium.en` for slower/sharper. A bottom-center waveform
+pill animates while you speak and auto-hides when idle.
 
 Optional single-file exe:
 
@@ -46,13 +48,14 @@ Ctrl+<key> chords are never recorded (that press cancels dictation).
 
 - **Nothing happens on Ctrl:** Windows Settings → Privacy & security →
   Microphone → let desktop apps use the microphone. Also check FlowDictate
-  is the focused… it hooks globally, so just make sure it's running (pill
-  visible bottom-right).
+  is running — the waveform pill pops up bottom-center the moment you hold
+  Ctrl (it stays hidden while idle).
 - **Antivirus flags keyboard hooks:** global hotkeys require a low-level
   keyboard hook (that's how every dictation app does Ctrl). The source is
   here — read it, build it yourself, or add an exclusion for just this app.
-- **Wrong words:** upgrade the model (`FLOWDICTATE_MODEL=small.en`) and
-  speak a touch closer to the mic.
+- **Wrong words:** upgrade the model (`FLOWDICTATE_MODEL=medium.en`), add
+  your name/jargon to `FLOWDICTATE_HOTWORDS`, and speak a touch closer to
+  the mic.
 
 ## Development
 
