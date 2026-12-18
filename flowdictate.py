@@ -118,23 +118,23 @@ class Overlay:
             self.root.attributes("-transparentcolor", key)
         except Exception:
             pass
-        w, h = 380, 96
+        w, h = 240, 60
         self._w, self._h = w, h
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - 36}")
         self.canvas = tk.Canvas(self.root, width=w, height=h, bg=key, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
-        # rounded pill shell
-        r = 26
+        # capsule pill shell (fully rounded ends)
+        r = 28
         pts = [r, 2, w - r, 2, w - 2, 2, w - 2, r, w - 2, h - r, w - 2, h - 2,
                w - r, h - 2, r, h - 2, 2, h - 2, 2, h - r, 2, r, 2, 2]
         self.canvas.create_polygon(pts, fill="#020a04", outline="#00ff41", width=1, smooth=True)
         # falling code rain (bright head + dark tail per column)
         self._glyphs = "01<>{}[]#$%&*+=;:AXKSMNT"
         self._rain = []
-        for col in range(20):
-            x = 12 + col * 18
+        for col in range(12):
+            x = 14 + col * 18
             y = random.randint(-40, 60)
             tail = self.canvas.create_text(x, y - 14, text=random.choice(self._glyphs),
                                            fill="#00551a", font=("Consolas", 11))
@@ -143,15 +143,15 @@ class Overlay:
             self._rain.append([x, y, random.uniform(3, 7), head, tail])
         # waveform bars
         self._bars = []
-        self._heights = [3.0] * 24
-        self._bar_cy = 34
-        for i in range(24):
-            x = 34 + i * 13
-            bar = self.canvas.create_rectangle(x, self._bar_cy - 2, x + 6, self._bar_cy + 2,
+        self._heights = [3.0] * 18
+        self._bar_cy = 20
+        for i in range(18):
+            x = 21 + i * 11
+            bar = self.canvas.create_rectangle(x, self._bar_cy - 2, x + 5, self._bar_cy + 2,
                                                fill="#00ff41", outline="")
             self._bars.append(bar)
-        self._status = self.canvas.create_text(w // 2, 76, text="", fill="#00ff41",
-                                               font=("Consolas", 11, "bold"))
+        self._status = self.canvas.create_text(w // 2, 47, text="", fill="#00ff41",
+                                               font=("Consolas", 10, "bold"))
         self.level_source = lambda: []
         self._queue = []
         self._alpha = 0.0
@@ -209,14 +209,15 @@ class Overlay:
             # waveform bars (brightness follows voice level)
             levels = list(self.level_source())
             for i, bar in enumerate(self._bars):
-                lvl = levels[-24 + i] if len(levels) >= 24 else (levels[i] if i < len(levels) else 0.0)
+                nb = len(self._bars)
+                lvl = levels[-nb + i] if len(levels) >= nb else (levels[i] if i < len(levels) else 0.0)
                 lvl = min(1.0, lvl)
-                target = 3.0 + lvl * 34
+                target = 3.0 + lvl * 22
                 cur = self._heights[i]
                 self._heights[i] = cur + (target - cur) * 0.45
                 hh = self._heights[i] / 2
-                x0 = 34 + i * 13
-                self.canvas.coords(bar, x0, self._bar_cy - hh, x0 + 6, self._bar_cy + hh)
+                x0 = 21 + i * 11
+                self.canvas.coords(bar, x0, self._bar_cy - hh, x0 + 5, self._bar_cy + hh)
                 gval = int(59 + (255 - 59) * lvl)
                 self.canvas.itemconfig(bar, fill=f"#00{gval:02x}41")
         self.root.after(50, self._poll)
