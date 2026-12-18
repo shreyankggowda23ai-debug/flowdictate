@@ -101,9 +101,15 @@ class Recorder:
         return np.concatenate(list(self.frames), axis=0).flatten()
 
 
+def _rrect_pts(x0, y0, x1, y1, r):
+    return [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
+            x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+
+
 class Overlay:
-    """Matrix pill: transparent rounded shell, falling code rain, live
-    waveform bars in matrix green. Auto-hides when idle."""
+    """Matrix capsule pill: transparent window, glow edge, falling code
+    rain, rounded waveform bars. Fades smoothly, auto-hides when idle.
+    All Tk calls happen on the main thread via a queue (worker-thread safe)."""
 
     def __init__(self):
         import random
@@ -124,62 +130,78 @@ class Overlay:
             self.root.attributes("-transparentcolor", key)
         except Exception:
             pass
-        w, h = 240, 60
+        w, h = 260, 64
         self._w, self._h = w, h
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - 36}")
+        self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - 28}")
         self.canvas = tk.Canvas(self.root, width=w, height=h, bg=key, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
-        # capsule pill shell (fully rounded ends)
-        r = 28
-        pts = [r, 2, w - r, 2, w - 2, 2, w - 2, r, w - 2, h - r, w - 2, h - 2,
-               w - r, h - 2, r, h - 2, 2, h - 2, 2, h - r, 2, r, 2, 2]
-        self.canvas.create_polygon(pts, fill="#020a04", outline="#00ff41", width=1, smooth=True)
-        # falling code rain (bright head + dark tail per column)
+        # soft glow shell + main capsule + top highlight
+        self._shell = self.canvas.create_polygon(
+            _rrect_pts(1, 1, w - 1, h - 1, 30), fill="#020a04", outline="#00ff41", width=1, smooth=True)
+        self.canvas.create_polygon(
+            _rrect_pts(4, 4, w - 4, h - 4, 27), fill="", outline="#003b12", width=2, smooth=True)
+        self.canvas.create_line(34, 5, w - 34, 5, fill="#14532d", width=1)
+        # falling code rain (dimmer, slower, fewer columns - subtle)
         self._glyphs = "01<>{}[]#$%&*+=;:AXKSMNT"
         self._rain = []
-        for col in range(12):
-            x = 14 + col * 18
+        for col in range(11):
+            x = 16 + col * 22
             y = random.randint(-40, 60)
             tail = self.canvas.create_text(x, y - 14, text=random.choice(self._glyphs),
-                                           fill="#00551a", font=("Consolas", 11))
+                                           fill="#003613", font=("Consolas", 10))
             head = self.canvas.create_text(x, y, text=random.choice(self._glyphs),
-                                           fill="#00ff41", font=("Consolas", 11, "bold"))
-            self._rain.append([x, y, random.uniform(3, 7), head, tail])
-        # waveform bars
+                                           fill="#00c853", font=("Consolas", 10, "bold"))
+            self._rain.append([x, y, random.uniform(2, 5), head, tail])
+        # rounded waveform bars
         self._bars = []
         self._heights = [3.0] * 18
-        self._bar_cy = 20
+        self._bar_cy = 22
         for i in range(18):
-            x = 21 + i * 11
-            bar = self.canvas.create_rectangle(x, self._bar_cy - 2, x + 5, self._bar_cy + 2,
-                                               fill="#00ff41", outline="")
+            x = 28 + i * 12
+            bar = self.canvas.create_polygon(
+                _rrect_pts(x, self._bar_cy - 2, x + 5, self._bar_cy + 2, 2),
+                fill="#00ff41", outline="", smooth=True)
             self._bars.append(bar)
-        self._status = self.canvas.create_text(w // 2, 47, text="", fill="#00ff41",
+        self._status = self.canvas.create_text(w // 2, 54, text="", fill="#00ff41",
                                                font=("Consolas", 10, "bold"))
         self.level_source = lambda: []
         self._queue = []
         self._alpha = 0.0
         self._alpha_target = 0.0
         self._visible = False
+        self._recording = False
+        self._pulse_t = 0
         self.root.withdraw()
-        self.root.after(50, self._poll)
+        self.root.after(33, self._poll)
 
     def show(self):
         if not self._visible:
             self._visible = True
             self.root.deiconify()
             self.root.lift()
-        self._alpha_target = 0.96
+        self._alpha_target = 0.97
 
     def hide(self):
         self._alpha_target = 0.0
 
+    def request_hide(self, delay_ms=0):
+        """Thread-safe: queue a deferred hide (processed on the Tk thread)."""
+        self._queue.append(("__hide__", str(int(delay_ms))))
+
     def _poll(self):
         while self._queue:
             text, color = self._queue.pop(0)
+            if text == "__hide__":
+                delay = int(color or 0)
+                if delay > 0:
+                    self.root.after(delay, self.hide)
+                else:
+                    self.hide()
+                continue
             low = text.lower()
+            self._recording = "listen" in low or text.startswith("…")
             if "error" in low or "fail" in low or "mic" in low:
                 color = "#ff5470"
             elif "transcrib" in low:
@@ -191,8 +213,8 @@ class Overlay:
             self.canvas.itemconfig(self._status, text=text, fill=color)
             self.show()
         if self._alpha != self._alpha_target:
-            step = 0.12 if self._alpha_target > self._alpha else -0.12
-            self._alpha = min(0.96, max(0.0, self._alpha + step))
+            step = 0.07 if self._alpha_target > self._alpha else -0.07
+            self._alpha = min(0.97, max(0.0, self._alpha + step))
             try:
                 self.root.attributes("-alpha", self._alpha)
             except Exception:
@@ -201,6 +223,13 @@ class Overlay:
                 self._visible = False
                 self.root.withdraw()
         if self._visible:
+            # recording border pulse (gentle, every ~0.5s)
+            self._pulse_t += 1
+            if self._recording and self._pulse_t % 15 == 0:
+                cur = self.canvas.itemcget(self._shell, "outline")
+                self.canvas.itemconfig(self._shell, outline="#4ade80" if cur == "#00ff41" else "#00ff41")
+            elif not self._recording:
+                self.canvas.itemconfig(self._shell, outline="#00ff41")
             # matrix rain
             for drop in self._rain:
                 drop[1] += drop[2]
@@ -218,15 +247,15 @@ class Overlay:
                 nb = len(self._bars)
                 lvl = levels[-nb + i] if len(levels) >= nb else (levels[i] if i < len(levels) else 0.0)
                 lvl = min(1.0, lvl)
-                target = 3.0 + lvl * 22
+                target = 3.0 + lvl * 24
                 cur = self._heights[i]
-                self._heights[i] = cur + (target - cur) * 0.45
+                self._heights[i] = cur + (target - cur) * 0.35
                 hh = self._heights[i] / 2
-                x0 = 21 + i * 11
-                self.canvas.coords(bar, x0, self._bar_cy - hh, x0 + 5, self._bar_cy + hh)
+                x0 = 28 + i * 12
+                self.canvas.coords(bar, *_rrect_pts(x0, self._bar_cy - hh, x0 + 5, self._bar_cy + hh, 2))
                 gval = int(59 + (255 - 59) * lvl)
                 self.canvas.itemconfig(bar, fill=f"#00{gval:02x}41")
-        self.root.after(50, self._poll)
+        self.root.after(33, self._poll)
 
     def set_status(self, text, color="#00ff41"):
         self._queue.append((text, color))
@@ -300,7 +329,7 @@ class DictationApp:
         self.recording = False
         self.toggle_mode = False
         self.overlay.set_status("Cancelled", "#94a3b8")
-        self.overlay.root.after(900, self.overlay.hide)
+        self.overlay.request_hide(900)
 
     def _transcribe_and_paste(self, samples):
         try:
@@ -319,7 +348,7 @@ class DictationApp:
             return
         self._paste(text)
         self.overlay.set_status("✓ Written", "#34d399")
-        self.overlay.root.after(1100, self.overlay.hide)
+        self.overlay.request_hide(1100)
 
     def _paste(self, text):
         prev = ""
