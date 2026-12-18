@@ -26,7 +26,7 @@ except ImportError as e:
 
 from cleanup import clean_text
 
-MODEL_NAME = os.environ.get("FLOWDICTATE_MODEL", "small")
+MODEL_NAME = os.environ.get("FLOWDICTATE_MODEL", "base")
 HOTWORDS = os.environ.get(
     "FLOWDICTATE_HOTWORDS",
     "FlowDictate, GitHub, SkillSentry, Roblox, WhatsApp, Bengaluru",
@@ -47,8 +47,9 @@ def get_model():
     return _model
 
 
-def transcribe_audio(samples):
-    """samples: 1-D float32 numpy array at 16 kHz. Returns cleaned text."""
+def transcribe_audio(samples, raw_only=False):
+    """samples: 1-D float32 numpy array at 16 kHz. Returns cleaned text
+    (or the raw transcript when raw_only=True, for live previews)."""
     if samples is None or len(samples) == 0:
         return ""
     model = get_model()
@@ -58,7 +59,7 @@ def transcribe_audio(samples):
         kwargs["initial_prompt"] = HOTWORDS
     segments, _info = model.transcribe(samples, **kwargs)
     raw = " ".join(seg.text for seg in segments)
-    return clean_text(raw)
+    return raw if raw_only else clean_text(raw)
 
 
 class Recorder:
@@ -93,6 +94,11 @@ class Recorder:
         if not self.frames:
             return None
         return np.concatenate(self.frames, axis=0).flatten()
+
+    def snapshot(self):
+        if not self.frames:
+            return None
+        return np.concatenate(list(self.frames), axis=0).flatten()
 
 
 class Overlay:
@@ -242,6 +248,8 @@ class DictationApp:
         self.stop_on_release = False
         self.last_release = 0.0
         self._paste_ctl = keyboard.Controller()
+        self._transcribe_lock = threading.Lock()
+        self._last_partial = (0, "")
 
     # -- recording flow -------------------------------------------------
     def start_recording(self):
@@ -252,7 +260,30 @@ class DictationApp:
             print("mic error:", e)
             return
         self.recording = True
+        self._last_partial = (0, "")
         self.overlay.set_status("Listening… release Ctrl to write", "#f87171")
+        threading.Thread(target=self._preview_loop, daemon=True).start()
+
+    def _preview_loop(self):
+        """Transcribe accumulated audio every ~1.4s while speaking so words
+        appear live and the final paste can reuse the last partial result."""
+        while self.recording:
+            time.sleep(1.4)
+            if not self.recording:
+                break
+            snap = self.recorder.snapshot()
+            if snap is None or len(snap) < SAMPLE_RATE:
+                continue
+            try:
+                with self._transcribe_lock:
+                    if not self.recording:
+                        break
+                    raw = transcribe_audio(snap, raw_only=True)
+            except Exception:
+                continue
+            if raw:
+                self._last_partial = (len(snap), raw)
+                self.overlay.set_status("… " + raw.strip()[-30:], "#00ff41")
 
     def stop_and_paste(self):
         self.recording = False
@@ -273,7 +304,12 @@ class DictationApp:
 
     def _transcribe_and_paste(self, samples):
         try:
-            text = transcribe_audio(samples)
+            with self._transcribe_lock:
+                count, raw = self._last_partial
+                if raw and count >= int(len(samples) * 0.9):
+                    text = clean_text(raw)  # reuse live preview - near-instant paste
+                else:
+                    text = transcribe_audio(samples)
         except Exception as e:
             print("transcribe error:", e)
             self.overlay.set_status("Transcription failed (see console)", "#f87171")

@@ -13,11 +13,12 @@ pip install -r requirements.txt
 python flowdictate.py
 ```
 
-The multilingual `small` speech model (~460 MB) downloads once in the
+The multilingual `base` speech model (~140 MB) downloads once in the
 background at launch (preloaded, so your first dictation is already fast);
-after that it's offline forever. Trade-off knobs: `FLOWDICTATE_MODEL=base.en`
-for faster/rougher, `medium.en` for slower/sharper. A bottom-center waveform
-pill animates while you speak and auto-hides when idle.
+after that it's offline forever. Trade-off knobs: `FLOWDICTATE_MODEL=small`
+for slower/sharper, `tiny` for fastest/rougher. A bottom-center waveform
+pill animates while you speak, shows a live text preview as you talk, and
+auto-hides when idle.
 
 Optional single-file exe:
 
@@ -53,9 +54,13 @@ Ctrl+<key> chords are never recorded (that press cancels dictation).
 - **Antivirus flags keyboard hooks:** global hotkeys require a low-level
   keyboard hook (that's how every dictation app does Ctrl). The source is
   here — read it, build it yourself, or add an exclusion for just this app.
-- **Wrong words:** upgrade the model (`FLOWDICTATE_MODEL=medium.en`), add
+- **Wrong words:** upgrade the model (`FLOWDICTATE_MODEL=small`), add
   your name/jargon to `FLOWDICTATE_HOTWORDS`, and speak a touch closer to
   the mic.
+- **Too slow on an old CPU:** local Whisper has a speed ceiling — drop to
+  `FLOWDICTATE_MODEL=tiny` (fastest, roughest) or keep `base` and lean on
+  the live preview (words appear while you talk; release pastes instantly
+  from the preview when it covers the audio).
 
 ## Development
 
