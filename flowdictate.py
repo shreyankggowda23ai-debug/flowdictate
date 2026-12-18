@@ -52,7 +52,8 @@ def transcribe_audio(samples):
     if samples is None or len(samples) == 0:
         return ""
     model = get_model()
-    kwargs = dict(beam_size=3, vad_filter=False, condition_on_previous_text=False)
+    beam = int(os.environ.get("FLOWDICTATE_BEAM", "1"))
+    kwargs = dict(beam_size=beam, vad_filter=True, temperature=0, condition_on_previous_text=False)
     if HOTWORDS:
         kwargs["initial_prompt"] = HOTWORDS
     segments, _info = model.transcribe(samples, **kwargs)
@@ -95,11 +96,13 @@ class Recorder:
 
 
 class Overlay:
-    """Bottom-center glass pill with a live mic waveform (tkinter canvas).
-    Auto-hides when idle; fades in on recording, bars jump with your voice."""
+    """Matrix pill: transparent rounded shell, falling code rain, live
+    waveform bars in matrix green. Auto-hides when idle."""
 
     def __init__(self):
+        import random
         import tkinter as tk
+        self._random = random
         self.root = tk.Tk()
         self.root.title("FlowDictate")
         self.root.attributes("-topmost", True)
@@ -109,28 +112,46 @@ class Overlay:
             self.root.wm_attributes("-toolwindow", True)
         except Exception:
             pass
-        bg = "#0b1220"
-        self.root.configure(bg=bg)
-        w, h = 340, 92
+        key = "#ff00ff"  # transparency color-key: canvas corners become see-through
+        self.root.configure(bg=key)
+        try:
+            self.root.attributes("-transparentcolor", key)
+        except Exception:
+            pass
+        w, h = 380, 96
+        self._w, self._h = w, h
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{sh - h - 36}")
-        self._cw, self._ch = 316, 40
-        self.canvas = tk.Canvas(self.root, width=self._cw, height=self._ch, bg=bg, highlightthickness=0)
-        self.canvas.pack(pady=(10, 0))
-        self.label = tk.Label(self.root, text="", fg="#e2e8f0", bg=bg, font=("Segoe UI", 11, "bold"))
-        self.label.pack(pady=(2, 6))
+        self.canvas = tk.Canvas(self.root, width=w, height=h, bg=key, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        # rounded pill shell
+        r = 26
+        pts = [r, 2, w - r, 2, w - 2, 2, w - 2, r, w - 2, h - r, w - 2, h - 2,
+               w - r, h - 2, r, h - 2, 2, h - 2, 2, h - r, 2, r, 2, 2]
+        self.canvas.create_polygon(pts, fill="#020a04", outline="#00ff41", width=1, smooth=True)
+        # falling code rain (bright head + dark tail per column)
+        self._glyphs = "01<>{}[]#$%&*+=;:AXKSMNT"
+        self._rain = []
+        for col in range(20):
+            x = 12 + col * 18
+            y = random.randint(-40, 60)
+            tail = self.canvas.create_text(x, y - 14, text=random.choice(self._glyphs),
+                                           fill="#00551a", font=("Consolas", 11))
+            head = self.canvas.create_text(x, y, text=random.choice(self._glyphs),
+                                           fill="#00ff41", font=("Consolas", 11, "bold"))
+            self._rain.append([x, y, random.uniform(3, 7), head, tail])
+        # waveform bars
         self._bars = []
         self._heights = [3.0] * 24
+        self._bar_cy = 34
         for i in range(24):
-            t = i / 23
-            r = int(56 + (167 - 56) * t)
-            g = int(189 + (139 - 189) * t)
-            b = int(248 + (250 - 248) * t)
-            x = 6 + i * 13
-            bar = self.canvas.create_rectangle(x, self._ch // 2 - 2, x + 6, self._ch // 2 + 2,
-                                               fill=f"#{r:02x}{g:02x}{b:02x}", outline="")
+            x = 34 + i * 13
+            bar = self.canvas.create_rectangle(x, self._bar_cy - 2, x + 6, self._bar_cy + 2,
+                                               fill="#00ff41", outline="")
             self._bars.append(bar)
+        self._status = self.canvas.create_text(w // 2, 76, text="", fill="#00ff41",
+                                               font=("Consolas", 11, "bold"))
         self.level_source = lambda: []
         self._queue = []
         self._alpha = 0.0
@@ -152,7 +173,16 @@ class Overlay:
     def _poll(self):
         while self._queue:
             text, color = self._queue.pop(0)
-            self.label.config(text=text, fg=color)
+            low = text.lower()
+            if "error" in low or "fail" in low or "mic" in low:
+                color = "#ff5470"
+            elif "transcrib" in low:
+                color = "#a3e635"
+            elif "written" in low:
+                color = "#baffd0"
+            elif "listen" in low:
+                color = "#00ff41"
+            self.canvas.itemconfig(self._status, text=text, fill=color)
             self.show()
         if self._alpha != self._alpha_target:
             step = 0.12 if self._alpha_target > self._alpha else -0.12
@@ -165,18 +195,33 @@ class Overlay:
                 self._visible = False
                 self.root.withdraw()
         if self._visible:
+            # matrix rain
+            for drop in self._rain:
+                drop[1] += drop[2]
+                if drop[1] > self._h + 12:
+                    drop[1] = self._random.randint(-30, 0)
+                x, y = drop[0], drop[1]
+                self.canvas.coords(drop[3], x, y)
+                self.canvas.coords(drop[4], x, y - 14)
+                if self._random.random() < 0.08:
+                    self.canvas.itemconfig(drop[3], text=self._random.choice(self._glyphs))
+                    self.canvas.itemconfig(drop[4], text=self._random.choice(self._glyphs))
+            # waveform bars (brightness follows voice level)
             levels = list(self.level_source())
             for i, bar in enumerate(self._bars):
                 lvl = levels[-24 + i] if len(levels) >= 24 else (levels[i] if i < len(levels) else 0.0)
-                target = 3.0 + min(1.0, lvl) * (self._ch - 8)
+                lvl = min(1.0, lvl)
+                target = 3.0 + lvl * 34
                 cur = self._heights[i]
                 self._heights[i] = cur + (target - cur) * 0.45
                 hh = self._heights[i] / 2
-                x0 = 6 + i * 13
-                self.canvas.coords(bar, x0, self._ch / 2 - hh, x0 + 6, self._ch / 2 + hh)
+                x0 = 34 + i * 13
+                self.canvas.coords(bar, x0, self._bar_cy - hh, x0 + 6, self._bar_cy + hh)
+                gval = int(59 + (255 - 59) * lvl)
+                self.canvas.itemconfig(bar, fill=f"#00{gval:02x}41")
         self.root.after(50, self._poll)
 
-    def set_status(self, text, color="#7dd3fc"):
+    def set_status(self, text, color="#00ff41"):
         self._queue.append((text, color))
 
     def run(self):
