@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flowdictate"
+version = "1.0.0"
+description = "Local dictation for Windows: hold Ctrl, speak, clean text is pasted at your cursor. Powered by faster-whisper, fully offline after first model download."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "faster-whisper>=1.0",
+    "sounddevice>=0.4",
+    "pynput>=1.7",
+    "pyperclip>=1.8",
+]
+
+[project.scripts]
+flowdictate = "flowdictate:main"
+
+[tool.setuptools]
+py-modules = ["flowdictate", "cleanup"]
